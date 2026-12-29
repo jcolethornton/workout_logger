@@ -328,13 +328,28 @@ let lastPayload = store.get('hit-lastpayload', null);
 let current = store.get('hit-current', 'a');
 if(current!=='a'&&current!=='b') current='a';
 
+/* if the routine changed since an exercise's rows were built, rebuild them (unless a set is already ticked) */
+(function syncRoutine(){
+  const sigs=store.get('hit-sigs',{});
+  ['a','b'].forEach(rt=>ROUTINES[rt].ex.forEach(ex=>{
+    const sig=ex.sets.map(x=>x.t+':'+x.w+'x'+x.r).join('|');
+    if(sigs[ex.id]===sig) return;
+    const rows=progress[rt]&&progress[rt][ex.id];
+    if(rows&&rows.some(x=>x.done)) return;   // mid-exercise: leave alone, retry next load
+    if(rows) delete progress[rt][ex.id];
+    sigs[ex.id]=sig;
+  }));
+  store.set('hit-sigs',sigs); store.set('hit-progress',progress);
+})();
+
 function routine(){ return ROUTINES[current]; }
 function progFor(exId){
   const p = progress[current];
   if(!p[exId]){
     const ex = routine().ex.find(e=>e.id===exId);
     p[exId] = ex.sets.map(s=>{
-      const o={ w:(s.t!=='W' && last[exId] && last[exId][wIdx(ex,s)]) ? last[exId][wIdx(ex,s)].w : s.w, r:s.r, done:false };
+      const lp=(last[exId] && last[exId][wIdx(ex,s)]) || {};   // every set, warm-ups included
+      const o={ w:lp.w??s.w, r:lp.r||s.r, done:false };
       if(s.rp) o.rp=true; if(s.fin) o.fin=true;
       return o;
     });
@@ -526,46 +541,89 @@ document.getElementById('clearbtn').onclick=()=>{
 };
 
 /* ---------- rest timer ---------- */
-let endAt=0, tick=null, chimed=false, audioCtx=null;
+// The finish time is saved, so the countdown survives switching apps or the page being unloaded.
+// The chime is queued on the audio clock up front, so it doesn't depend on page timers (throttled in the background).
+let endAt=0, tick=null, chimed=true, audioCtx=null, restLabel='Rest', queued=null, wakeLock=null, hideT=null;
 const timerEl=document.getElementById('timer'), countEl=document.getElementById('t-count'), labelEl=document.getElementById('t-label');
 function fmt(s){ s=Math.max(0,Math.round(s)); return Math.floor(s/60)+':'+String(s%60).padStart(2,'0'); }
-function ensureAudio(){
+function saveRest(){ store.set('hit-rest', endAt?{endAt,label:restLabel,chimed}:null); }
+function unqueue(){ if(queued){ queued.nodes.forEach(n=>{ try{n.stop();}catch(e){} try{n.disconnect();}catch(e){} }); queued=null; } }
+// true once the queued chime has actually been reached by the audio clock
+function chimePlayed(){ return !!(queued && audioCtx && audioCtx.currentTime>=queued.at); }
+function queueChime(){
+  if(chimed||!endAt||!audioCtx||audioCtx.state!=='running') return;
+  unqueue();
   try{
-    if(!audioCtx){ const AC=window.AudioContext||window.webkitAudioContext; if(AC) audioCtx=new AC(); }
-    if(audioCtx&&audioCtx.state==='suspended') audioCtx.resume();
-  }catch(e){}
-}
-function chime(){
-  try{
-    if(!audioCtx) return;
-    const now=audioCtx.currentTime;
+    const at=audioCtx.currentTime+Math.max(0.05,(endAt-Date.now())/1000), nodes=[];
     [[880,0],[1174.7,0.18],[1567.98,0.36]].forEach(([f,t])=>{
-      const o=audioCtx.createOscillator(), g=audioCtx.createGain();
-      o.type='sine'; o.frequency.value=f;
-      o.connect(g); g.connect(audioCtx.destination);
-      const s=now+t;
+      const o=audioCtx.createOscillator(), g=audioCtx.createGain(), s=at+t;
+      o.type='sine'; o.frequency.value=f; o.connect(g); g.connect(audioCtx.destination);
       g.gain.setValueAtTime(0,s);
       g.gain.linearRampToValueAtTime(0.35,s+0.02);
       g.gain.exponentialRampToValueAtTime(0.001,s+0.5);
-      o.start(s); o.stop(s+0.55);
+      o.start(s); o.stop(s+0.55); nodes.push(o);
     });
+    // inaudible low tone during the rest: helps stop the browser putting the page to sleep
+    const k=audioCtx.createOscillator(), kg=audioCtx.createGain();
+    k.frequency.value=30; kg.gain.value=0.001; k.connect(kg); kg.connect(audioCtx.destination);
+    k.start(); k.stop(at+1); nodes.push(k);
+    queued={at,nodes};
   }catch(e){}
 }
-function startRest(sec,label){ ensureAudio(); chimed=false; endAt=Date.now()+sec*1000; labelEl.textContent=label||'Rest'; timerEl.hidden=false; timerEl.classList.remove('done-flash'); runTick(); }
-function runTick(){ clearInterval(tick); paint(); tick=setInterval(paint,250); }
+function ensureAudio(){
+  try{
+    if(!audioCtx||audioCtx.state==='closed'){
+      const AC=window.AudioContext||window.webkitAudioContext; if(!AC) return; audioCtx=new AC();
+      audioCtx.onstatechange=()=>{ if(audioCtx.state==='running'&&!chimePlayed()) queueChime(); };
+    }
+    if(audioCtx.state==='running') queueChime(); else audioCtx.resume().then(queueChime).catch(()=>{});
+  }catch(e){}
+}
+async function holdScreen(){
+  if(wakeLock||document.hidden||!navigator.wakeLock) return;
+  try{ const l=await navigator.wakeLock.request('screen');
+    if(wakeLock||chimed){ l.release(); return; }
+    wakeLock=l; l.addEventListener('release',()=>{ if(wakeLock===l) wakeLock=null; });
+  }catch(e){}
+}
+function freeScreen(){ if(wakeLock){ const l=wakeLock; wakeLock=null; l.release().catch(()=>{}); } }
+function startRest(sec,label){ restLabel=label||'Rest'; setRest(Date.now()+sec*1000); }
+function setRest(t){ unqueue(); clearTimeout(hideT); endAt=t; chimed=false; saveRest(); showRest(); ensureAudio(); holdScreen(); }
+function showRest(){ labelEl.textContent=restLabel; timerEl.hidden=false; timerEl.classList.remove('done-flash'); clearInterval(tick); tick=setInterval(paint,250); paint(); }
 function paint(){
   const rem=(endAt-Date.now())/1000;
   countEl.textContent=fmt(rem);
   countEl.classList.toggle('low', rem<=10 && rem>0);
-  if(rem<=0){ clearInterval(tick); countEl.textContent='0:00'; labelEl.textContent='Rest done — go'; timerEl.classList.add('done-flash'); countEl.classList.remove('low');
-    if(!chimed){ chimed=true; chime(); try{navigator.vibrate&&navigator.vibrate([200,80,200]);}catch(e){} }
-    setTimeout(()=>{ if((endAt-Date.now())/1000<=0) timerEl.hidden=true; },4000);
+  if(rem>0) return;
+  clearInterval(tick); countEl.textContent='0:00'; labelEl.textContent='Rest done — go'; timerEl.classList.add('done-flash');
+  if(!chimed){
+    // allow a moment for the queued chime; if the audio was asleep, play it now instead
+    setTimeout(()=>{ if(chimed||Date.now()<endAt) return; if(!chimePlayed()) ensureAudio(); 
+      setTimeout(()=>{ if(Date.now()<endAt) return; if(chimePlayed()){ chimed=true; saveRest(); } },400); },200);
+    try{navigator.vibrate&&navigator.vibrate([200,80,200]);}catch(e){}
   }
+  freeScreen(); hideDone();
 }
-function stopRest(){ clearInterval(tick); timerEl.hidden=true; }
-document.getElementById('t-plus').onclick=()=>{ ensureAudio(); endAt+=15000; if((endAt-Date.now())>0) chimed=false; if(timerEl.hidden){timerEl.hidden=false;} timerEl.classList.remove('done-flash'); labelEl.textContent='Rest'; runTick(); };
-document.getElementById('t-minus').onclick=()=>{ endAt-=15000; timerEl.classList.remove('done-flash'); runTick(); };
-document.getElementById('t-skip').onclick=stopRest;
+// keep "Rest done" up until it has been seen on screen for a few seconds
+function hideDone(){ clearTimeout(hideT); if(document.hidden) return; hideT=setTimeout(()=>{ if(Date.now()>=endAt) stopRest(true); },4000); }
+function stopRest(keepSound){ clearInterval(tick); clearTimeout(hideT); if(keepSound!==true) unqueue(); endAt=0; chimed=true; saveRest(); freeScreen(); timerEl.hidden=true; }
+document.addEventListener('visibilitychange',()=>{
+  if(document.hidden||!endAt) return;
+  if(chimePlayed()) { chimed=true; saveRest(); }
+  showRest();
+  if(!chimed){ unqueue(); ensureAudio(); if(endAt>Date.now()) holdScreen(); }
+});
+// after a reload the browser may need a tap before it allows sound
+document.addEventListener('pointerdown',()=>{ if(endAt&&!chimed&&(!audioCtx||audioCtx.state!=='running')) ensureAudio(); });
+document.getElementById('t-plus').onclick=()=>{ if(endAt<Date.now()) restLabel='Rest'; setRest(Math.max(endAt,Date.now())+15000); };
+document.getElementById('t-minus').onclick=()=>{ if(endAt-15000<=Date.now()) stopRest(); else setRest(endAt-15000); };
+document.getElementById('t-skip').onclick=()=>stopRest();
+(function resumeRest(){
+  const r=store.get('hit-rest',null);
+  if(!r||!r.endAt||Date.now()-r.endAt>600000){ store.set('hit-rest',null); return; }
+  endAt=r.endAt; restLabel=r.label||'Rest'; chimed=!!r.chimed; showRest();
+  if(!chimed){ ensureAudio(); if(endAt>Date.now()) holdScreen(); }
+})();
 
 /* ---------- history ---------- */
 const histList=document.getElementById('hist-list'), histCount=document.getElementById('hist-count'), histClear=document.getElementById('hist-clear');
@@ -615,6 +673,22 @@ document.getElementById('cloud-resend').onclick=()=>{ if(lastPayload) sendBackup
 makeAccordion('cloud-toggle','cloud-body');
 
 /* ---------- two-way restore (reads the sheet via JSONP) ---------- */
+// the sheet only holds ticked sets, so put each row back on its own set rather than relying on order
+function alignRows(ex,rows,old){
+  const val=r=>({w:Number(r.weight)||0,r:Number(r.reps)||0});
+  const slots={warmup:[],working:[],'rest-pause':[],finisher:[]};
+  ex.sets.forEach((p,i)=>slots[p.t==='W'?'warmup':p.rp?'rest-pause':p.fin?'finisher':'working'].push(i));
+  const out=ex.sets.map((_,i)=>(old&&old[i])||null), extra=[], seen={};
+  const warmRows=rows.filter(r=>r.type==='warmup').length;
+  rows.forEach(r=>{
+    const sl=slots[r.type]; if(!sl) return;
+    if(r.type==='warmup' && warmRows!==sl.length) return;  // can't tell which warm-up was skipped
+    const k=r.type==='working'&&Number(r.set)>0 ? Number(r.set)-1 : (seen[r.type]||0);
+    seen[r.type]=k+1;
+    if(k<sl.length) out[sl[k]]=val(r); else extra.push(val(r));
+  });
+  return out.concat(extra);
+}
 function applyRestore(data){
   try{
     const list=(data&&data.sessions)?data.sessions:[];
@@ -628,8 +702,8 @@ function applyRestore(data){
     const latest={}; sessions.forEach(s=>{ if(!latest[s.title]) latest[s.title]=s; });
     ['Workout A','Workout B'].forEach(function(title){ const s=latest[title]; if(!s) return;
       const rt=title==='Workout B'?'b':'a'; const n2i={}; ROUTINES[rt].ex.forEach(ex=>{n2i[ex.n]=ex.id;});
-      const byEx={}; s._rows.forEach(r=>{ const id=n2i[r.exercise]; if(!id) return; (byEx[id]=byEx[id]||[]).push({w:Number(r.weight)||0,r:Number(r.reps)||0}); });
-      Object.keys(byEx).forEach(id=>{ last[id]=byEx[id]; });
+      const byEx={}; s._rows.forEach(r=>{ const id=n2i[r.exercise]; if(!id) return; (byEx[id]=byEx[id]||[]).push(r); });
+      Object.keys(byEx).forEach(id=>{ last[id]=alignRows(ROUTINES[rt].ex.find(e=>e.id===id), byEx[id], last[id]); });
     });
     store.set('hit-last',last);
     render(); renderHistory();
