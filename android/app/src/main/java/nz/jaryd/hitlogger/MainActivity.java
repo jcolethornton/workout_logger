@@ -146,9 +146,14 @@ public class MainActivity extends Activity implements TimerService.Listener {
         return o.toByteArray();
     }
 
-    /** Test hook, debug builds only: am start --es js "..." */
+    /** Test hooks, debug builds only: am start --es js "..." or --es press "Skip" */
     private void debugJs(Intent i) {
         String js = BuildConfig.DEBUG && i != null ? i.getStringExtra("js") : null;
         if (js != null) web.evaluateJavascript(js, r -> android.util.Log.i("HitTest", "js=" + r));
+        String press = BuildConfig.DEBUG && i != null ? i.getStringExtra("press") : null;
+        if (press == null) return;
+        for (android.service.notification.StatusBarNotification n : getSystemService(android.app.NotificationManager.class).getActiveNotifications())
+            if (n.getNotification().actions != null) for (android.app.Notification.Action x : n.getNotification().actions)
+                if (press.contentEquals(x.title)) try { x.actionIntent.send(); android.util.Log.i("HitTest", "pressed " + press); } catch (android.app.PendingIntent.CanceledException e) { android.util.Log.e("HitTest", "press", e); }
     }
 }

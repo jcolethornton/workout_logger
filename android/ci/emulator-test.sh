@@ -37,18 +37,13 @@ ok "chimes with screen off" '[ "$(fired "chime played")" = 3 ]'
 adb shell input keyevent KEYCODE_WAKEUP; adb shell wm dismiss-keyguard; sleep 2
 
 # buttons on the notification
-tap(){ adb shell uiautomator dump /sdcard/u.xml >/dev/null 2>&1; adb shell cat /sdcard/u.xml > $OUT/ui.xml
-  read -r x y < <(python3 - "$1" $OUT/ui.xml <<'P'
-import re,sys
-m=re.search(r'text="%s"[^>]*?bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"'%re.escape(sys.argv[1]),open(sys.argv[2]).read(),re.I)
-if m: a=list(map(int,m.groups())); print((a[0]+a[2])//2,(a[1]+a[3])//2)
-P
-); [ -n "${x:-}" ] && adb shell input tap $x $y; sleep 2; }
-js "startRest(60,'Rest');window.E=endAt;1"; adb shell cmd statusbar expand-notifications; sleep 2; tap "+15s"; shot 5-buttons
-adb shell cmd statusbar collapse; sleep 1; js "'added'+(endAt-E)"; last; ok "+15s button updates page" 'last | grep -q added15000'
-adb shell cmd statusbar expand-notifications; sleep 2; tap "Skip"; adb shell cmd statusbar collapse; sleep 1
-js "'end'+endAt+timerEl.hidden"; last; ok "Skip button clears page" 'last | grep -q end0true'
+press(){ adb shell "am start -n $PKG/nz.jaryd.hitlogger.MainActivity --es press \"$1\"" >/dev/null; sleep 2; }
+js "startRest(60,'Rest');window.E=endAt;1"; press "+15s"
+js "'added'+(endAt-E)"; last; ok "+15s button updates page" 'last | grep -q added15000'
+adb shell cmd statusbar expand-notifications; sleep 2; shot 5-buttons; adb shell cmd statusbar collapse; sleep 1
+press "Skip"; js "'end'+endAt+timerEl.hidden"; last; ok "Skip button clears page" 'last | grep -q end0true'
 ok "countdown notification gone" '! notes | grep -q rest_running'
+ok "skipped rest stays silent" '[ "$(fired "chime played")" = 3 ]'
 
 # data survives, and the app works with no connection
 js "progFor('a_squat')[0].w=33;saveProgress();1"; adb shell cmd connectivity airplane-mode enable; adb shell am force-stop $PKG; sleep 1
@@ -56,4 +51,13 @@ adb shell am start -W -n $PKG/nz.jaryd.hitlogger.MainActivity; sleep 8; js "'w'+
 ok "opens offline with data kept" 'last | grep -q w33'
 adb logcat -d -b crash > $OUT/crash.txt; ok "no crashes" '! grep -q "$PKG" $OUT/crash.txt'
 adb logcat -d -s HitTimer HitTest AndroidRuntime chromium > $OUT/log.txt
+pip install -q pillow --break-system-packages >/dev/null 2>&1
+python3 - <<'P'
+import glob,base64,io
+from PIL import Image
+for f in sorted(glob.glob('ci-out/*.png')):
+    im=Image.open(f).convert('RGB'); im.thumbnail((420,940)); b=io.BytesIO(); im.save(b,'JPEG',quality=60)
+    d=base64.b64encode(b.getvalue()).decode()
+    for k in range(0,len(d),4000): print('IMG',f.split('/')[-1],d[k:k+4000])
+P
 cat $OUT/results.txt; ! grep -q FAIL $OUT/results.txt
