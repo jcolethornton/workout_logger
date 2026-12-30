@@ -71,7 +71,7 @@ public class MainActivity extends Activity implements TimerService.Listener {
     public void onRestChanged(long endAt, String label) {
         runOnUiThread(() -> {
             keepScreenOn(endAt > 0);
-            web.evaluateJavascript("window.onNativeRest&&onNativeRest(" + endAt + "," + JSONObject.quote(label) + ")", null);
+            web.evaluateJavascript("window.onNativeRest&&onNativeRest(" + endAt + "," + JSONObject.quote(label) + ")", r -> { if (BuildConfig.DEBUG) android.util.Log.i("HitTest", "page told " + endAt + " -> " + r); });
         });
     }
     @Override public void onRestDone() { runOnUiThread(() -> keepScreenOn(false)); }

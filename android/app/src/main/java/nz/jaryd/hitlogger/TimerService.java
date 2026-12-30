@@ -41,6 +41,7 @@ public class TimerService extends Service {
     private AudioFocusRequest focus;
 
     static void start(Context c, long end, String text) {
+        Log.i(TAG, "page start " + end + " was " + endAt);
         endAt = end; label = text;
         try { c.startForegroundService(new Intent(c, TimerService.class).setAction(START).putExtra("end", end).putExtra("label", text)); }
         catch (RuntimeException e) { Log.w(TAG, "could not start", e); }
@@ -71,6 +72,7 @@ public class TimerService extends Service {
     @Override
     public int onStartCommand(Intent i, int flags, int startId) {
         String action = i == null || i.getAction() == null ? STOP : i.getAction();
+        Log.i(TAG, "command " + action + " endAt=" + endAt);
         if (START.equals(action)) { endAt = i.getLongExtra("end", 0); label = i.getStringExtra("label"); }
         else if (ADD.equals(action) && endAt > 0) { endAt += 15000; tellPage(); }
         else if (STOP.equals(action)) { boolean fromButton = endAt > 0; endAt = 0; if (fromButton) tellPage(); }
