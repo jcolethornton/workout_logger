@@ -27,7 +27,7 @@ js "String(timerEl.hidden)+endAt"; last; ok "page timer cleared" 'last | grep -q
 
 # in another app
 js "startRest(20,'Rest');1"; adb shell am start -a android.settings.SETTINGS >/dev/null; sleep 5; shot 3-other-app
-sleep 17; shot 4-done-other-app
+sleep 13; shot 4-done-other-app; sleep 4
 ok "chimes in another app" '[ "$(fired "chime played")" = 2 ] && [ "$(fired "visible=false")" = 1 ]'
 ok "rest done alert showing" 'notes | grep -q "rest_done"'
 
@@ -40,6 +40,7 @@ adb shell input keyevent KEYCODE_WAKEUP; adb shell wm dismiss-keyguard; sleep 2
 press(){ adb shell "am start -n $PKG/nz.jaryd.hitlogger.MainActivity --es press \"$1\"" >/dev/null; sleep 2; }
 js "startRest(60,'Rest');window.E=endAt;1"; press "+15s"
 js "'added'+(endAt-E)"; last; ok "+15s button updates page" 'last | grep -q added15000'
+sleep 3; js "'later'+(endAt-E)+'|'+(NATIVE.endAt()-E)"; last
 adb shell cmd statusbar expand-notifications; sleep 2; shot 5-buttons; adb shell cmd statusbar collapse; sleep 1
 press "Skip"; js "'end'+endAt+timerEl.hidden"; last; ok "Skip button clears page" 'last | grep -q end0true'
 ok "countdown notification gone" '! notes | grep -q rest_running'
@@ -60,4 +61,5 @@ for f in sorted(glob.glob('ci-out/*.png')):
     d=base64.b64encode(b.getvalue()).decode()
     for k in range(0,len(d),4000): print('IMG',f.split('/')[-1],d[k:k+4000])
 P
+grep -E 'Hit(Timer|Test)' $OUT/log.txt | sed 's/^/TRACE /'
 cat $OUT/results.txt; ! grep -q FAIL $OUT/results.txt

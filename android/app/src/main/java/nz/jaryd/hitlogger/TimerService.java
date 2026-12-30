@@ -87,7 +87,7 @@ public class TimerService extends Service {
         return START_REDELIVER_INTENT;
     }
 
-    private void tellPage() { Listener l = listener; if (l != null) l.onRestChanged(endAt, label); }
+    private void tellPage() { Listener l = listener; Log.i(TAG, "changed from notification: " + endAt + " page=" + (l != null)); if (l != null) l.onRestChanged(endAt, label); }
 
     private void showRunning() {
         Notification.Builder b = new Notification.Builder(this, CH_RUN)
