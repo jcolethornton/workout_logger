@@ -38,9 +38,9 @@ adb shell input keyevent KEYCODE_WAKEUP; adb shell wm dismiss-keyguard; sleep 2
 
 # buttons on the notification
 press(){ adb shell "am start -n $PKG/nz.jaryd.hitlogger.MainActivity --es press \"$1\"" >/dev/null; sleep 2; }
-js "startRest(60,'Rest');window.E=endAt;1"; press "+15s"
-js "'added'+(endAt-E)"; last; ok "+15s button updates page" 'last | grep -q added15000'
-sleep 3; js "'later'+(endAt-E)+'|'+(NATIVE.endAt()-E)"; last
+js "startRest(60,'Rest');document.title='E'+endAt;1"; js "'before '+document.title+' '+endAt+' '+NATIVE.endAt()"; last
+press "+15s"; js "'after '+document.title+' '+endAt+' '+NATIVE.endAt()"; last
+ok "+15s button updates page" 'last | python3 -c "import re,sys; a=[int(x) for x in re.findall(r\"\d{13}\",sys.stdin.read())]; print(a); sys.exit(not (len(a)==3 and a[1]-a[0]==15000 and a[1]==a[2]))"'
 adb shell cmd statusbar expand-notifications; sleep 2; shot 5-buttons; adb shell cmd statusbar collapse; sleep 1
 press "Skip"; js "'end'+endAt+timerEl.hidden"; last; ok "Skip button clears page" 'last | grep -q end0true'
 ok "countdown notification gone" '! notes | grep -q rest_running'
