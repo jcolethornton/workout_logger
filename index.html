@@ -545,6 +545,7 @@ document.getElementById('clearbtn').onclick=()=>{
 // The chime is played live when the rest ends on screen. If the page was in the background, Android may
 // have silenced it, so it plays (again) as soon as the app is back on screen.
 let endAt=0, tick=null, chimed=true, audioCtx=null, restLabel='Rest', wakeLock=null, hideT=null, staleAudio=false;
+const NATIVE=window.HitNative||null;   // set inside the Android app, which runs the timer, chime and notification itself
 const timerEl=document.getElementById('timer'), countEl=document.getElementById('t-count'), labelEl=document.getElementById('t-label');
 function fmt(s){ s=Math.max(0,Math.round(s)); return Math.floor(s/60)+':'+String(s%60).padStart(2,'0'); }
 function saveRest(){ store.set('hit-rest', endAt?{endAt,label:restLabel,chimed}:null); }
@@ -570,6 +571,7 @@ function playChime(){
 }
 // only counts as chimed when it really played with the app on screen
 function chime(){
+  if(NATIVE){ chimed=true; saveRest(); return; }
   const forRest=endAt; ensureAudio(); if(!audioCtx) return;
   const ctx=audioCtx;
   const go=()=>{ if(chimed||endAt!==forRest||ctx!==audioCtx||ctx.state!=='running') return;
@@ -585,7 +587,7 @@ async function holdScreen(){
 }
 function freeScreen(){ if(wakeLock){ const l=wakeLock; wakeLock=null; l.release().catch(()=>{}); } }
 function startRest(sec,label){ restLabel=label||'Rest'; setRest(Date.now()+sec*1000); }
-function setRest(t){ clearTimeout(hideT); endAt=t; chimed=false; saveRest(); showRest(); ensureAudio(); holdScreen(); }
+function setRest(t){ clearTimeout(hideT); endAt=t; chimed=false; saveRest(); showRest(); if(NATIVE) NATIVE.start(endAt,restLabel); else { ensureAudio(); holdScreen(); } }
 function showRest(){ labelEl.textContent=restLabel; timerEl.hidden=false; timerEl.classList.remove('done-flash'); clearInterval(tick); tick=setInterval(paint,250); paint(); }
 function paint(){
   const rem=(endAt-Date.now())/1000;
@@ -593,28 +595,33 @@ function paint(){
   countEl.classList.toggle('low', rem<=10 && rem>0);
   if(rem>0) return;
   clearInterval(tick); countEl.textContent='0:00'; labelEl.textContent='Rest done — go'; timerEl.classList.add('done-flash');
-  if(!chimed){ chime(); try{navigator.vibrate&&navigator.vibrate([200,80,200]);}catch(e){} }
+  if(!chimed){ chime(); if(!NATIVE) try{navigator.vibrate&&navigator.vibrate([200,80,200]);}catch(e){} }
   freeScreen(); hideDone();
 }
 // keep "Rest done" up until it has been seen on screen for a few seconds
 function hideDone(){ clearTimeout(hideT); if(document.hidden) return; hideT=setTimeout(()=>{ if(Date.now()>=endAt) stopRest(); },4000); }
-function stopRest(){ clearInterval(tick); clearTimeout(hideT); endAt=0; chimed=true; saveRest(); freeScreen(); timerEl.hidden=true; }
+function stopRest(){ if(NATIVE) NATIVE.stop(); clearInterval(tick); clearTimeout(hideT); endAt=0; chimed=true; saveRest(); freeScreen(); timerEl.hidden=true; }
+// the app can change the rest from its notification (+15s, Skip)
+window.onNativeRest=(end,label)=>{ clearTimeout(hideT); if(!end){ stopRest(); return; } endAt=end; restLabel=label||'Rest'; chimed=false; saveRest(); showRest(); };
+function syncNative(){ const e=NATIVE.endAt(); if(e&&e!==endAt) window.onNativeRest(e,NATIVE.label()); else if(!e&&endAt>Date.now()) stopRest(); }
 document.addEventListener('visibilitychange',()=>{
   if(document.hidden){ staleAudio=true; return; }
+  if(NATIVE) syncNative();
   if(!endAt) return;
-  if(endAt>Date.now()){ ensureAudio(); holdScreen(); }
+  if(!NATIVE&&endAt>Date.now()){ ensureAudio(); holdScreen(); }
   showRest();   // chimes now if the rest ended while away
 });
 // after a reload the browser may need a tap before it allows sound
-document.addEventListener('pointerdown',()=>{ if(endAt&&!chimed){ if(endAt<=Date.now()) chime(); else if(!audioCtx||audioCtx.state!=='running') ensureAudio(); } });
+document.addEventListener('pointerdown',()=>{ if(!NATIVE&&endAt&&!chimed){ if(endAt<=Date.now()) chime(); else if(!audioCtx||audioCtx.state!=='running') ensureAudio(); } });
 document.getElementById('t-plus').onclick=()=>{ if(endAt<Date.now()) restLabel='Rest'; setRest(Math.max(endAt,Date.now())+15000); };
 document.getElementById('t-minus').onclick=()=>{ if(endAt-15000<=Date.now()) stopRest(); else setRest(endAt-15000); };
 document.getElementById('t-skip').onclick=()=>stopRest();
 (function resumeRest(){
+  if(NATIVE&&NATIVE.endAt()){ window.onNativeRest(NATIVE.endAt(),NATIVE.label()); return; }
   const r=store.get('hit-rest',null);
   if(!r||!r.endAt||Date.now()-r.endAt>600000){ store.set('hit-rest',null); return; }
   endAt=r.endAt; restLabel=r.label||'Rest'; chimed=!!r.chimed; showRest();
-  if(!chimed){ ensureAudio(); if(endAt>Date.now()) holdScreen(); }
+  if(NATIVE) syncNative(); else if(!chimed){ ensureAudio(); if(endAt>Date.now()) holdScreen(); }
 })();
 
 /* ---------- history ---------- */
