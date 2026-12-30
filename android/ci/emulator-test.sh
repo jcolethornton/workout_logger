@@ -38,13 +38,16 @@ adb shell input keyevent KEYCODE_WAKEUP; adb shell wm dismiss-keyguard; sleep 2
 
 # buttons on the notification
 press(){ adb shell "am start -n $PKG/nz.jaryd.hitlogger.MainActivity --es press \"$1\"" >/dev/null; sleep 2; }
-js "startRest(60,'Rest');document.title='E'+endAt;1"; js "'before '+document.title+' '+endAt+' '+NATIVE.endAt()"; last
-press "+15s"; js "document.hidden+' '+countEl.textContent+' '+onNativeRest+''"; js "'after '+document.title+' '+endAt+' '+NATIVE.endAt()"; last
-ok "+15s button updates page" 'last | python3 -c "import re,sys; a=[int(x) for x in re.findall(r\"\d{13}\",sys.stdin.read())]; print(a); sys.exit(not (len(a)==3 and a[1]-a[0]==15000 and a[1]==a[2]))"'
+js "startRest(20,'Rest');1"; press "+15s"; sleep 20
+js "'shown '+countEl.textContent+' '+timerEl.hidden"; last
+ok "+15s: page still counting past the original end" 'last | grep -Eq "shown 0:(0[2-9]|1[0-4]) false"'
+ok "+15s: no chime at the original end" '[ "$(fired "chime played")" = 3 ]'
+sleep 14; ok "+15s: chimes at the new end" '[ "$(fired "chime played")" = 4 ]'
+js "startRest(60,'Rest');1"; press "+15s"
 adb shell cmd statusbar expand-notifications; sleep 2; shot 5-buttons; adb shell cmd statusbar collapse; sleep 1
 press "Skip"; js "'end'+endAt+timerEl.hidden"; last; ok "Skip button clears page" 'last | grep -q end0true'
 ok "countdown notification gone" '! notes | grep -q rest_running'
-ok "skipped rest stays silent" '[ "$(fired "chime played")" = 3 ]'
+ok "skipped rest stays silent" '[ "$(fired "chime played")" = 4 ]'
 
 # data survives, and the app works with no connection
 js "progFor('a_squat')[0].w=33;saveProgress();1"; adb shell cmd connectivity airplane-mode enable; adb shell am force-stop $PKG; sleep 1
