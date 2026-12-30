@@ -1,0 +1,33 @@
+plugins { id 'com.android.application' }
+android {
+    namespace 'nz.jaryd.hitlogger'
+    compileSdk 35
+    defaultConfig {
+        applicationId 'nz.jaryd.hitlogger'
+        minSdk 29
+        targetSdk 34
+        versionCode Integer.parseInt(System.getenv('BUILD_NUMBER') ?: '1')
+        versionName "1.${versionCode}"
+    }
+    buildFeatures { buildConfig true }
+    compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
+    signingConfigs {
+        release {
+            if (System.getenv('KEYSTORE_FILE')) {
+                storeFile file(System.getenv('KEYSTORE_FILE'))
+                storePassword System.getenv('KEYSTORE_PASSWORD')
+                keyAlias 'hitlogger'
+                keyPassword System.getenv('KEYSTORE_PASSWORD')
+            }
+        }
+    }
+    buildTypes {
+        release { if (System.getenv('KEYSTORE_FILE')) signingConfig signingConfigs.release }
+        debug { applicationIdSuffix '.debug' }
+    }
+    sourceSets.main.assets.srcDirs += "$buildDir/web"
+    lint { abortOnError true }
+}
+// The logger page at the repo root ships inside the app, so it opens with no signal.
+def copyWeb = tasks.register('copyWeb', Copy) { from "$rootDir/../index.html"; into "$buildDir/web" }
+preBuild.dependsOn copyWeb
